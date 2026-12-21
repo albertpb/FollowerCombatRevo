@@ -6,7 +6,10 @@ combate y oculta a los demás. Cuando el combate termina, reaparecen todos.
 ## Uso
 
 Mantén pulsada la tecla de la rueda (`G` por defecto), mueve el ratón hacia un follower
-y suelta para elegirlo. La tecla y el tema se cambian en
+y suelta para elegirlo. El clic derecho cierra la rueda sin cambiar nada. Con mando se
+elige con el stick derecho, tras asignar un botón en `GamepadHotkey`.
+
+La tecla, el botón del mando y el tema se cambian en
 `SKSE/Plugins/FollowerCombatRevo.ini`.
 
 ## Requisitos

@@ -28,11 +28,17 @@ namespace
 	constexpr float      kFollowerRange = 6000.0F;
 	constexpr auto       kWatchInterval = 1s;
 	constexpr int        kCalmTicksToFinish = 4;
+	// The pointer starts in the wheel's center and must leave the dead zone to select.
+	// Limiting its travel keeps direction changes quick after a long mouse movement.
+	constexpr float      kPointerDeadZone = 20.0F;
+	constexpr float      kPointerRange = 80.0F;
+	constexpr float      kStickDeadZone = 0.5F;
 	constexpr std::uint32_t kSerializationID = 'FCRV';
 	constexpr std::uint32_t kStateRecord = 'STAT';
 	constexpr std::uint32_t kStateVersion = 1;
 	constexpr std::uint32_t kMaxSerializedFollowers = 128;
 	std::uint32_t g_wheelKey = kDefaultWheelKey;
+	std::optional<std::uint32_t> g_wheelGamepadButton;
 	std::string g_wheelTheme{ "skyrim" };
 
 	std::optional<std::uint32_t> ParseHotkey(std::wstring a_value)
@@ -84,6 +90,23 @@ namespace
 		return std::nullopt;
 	}
 
+	std::optional<std::uint32_t> ParseGamepadButton(std::wstring a_value)
+	{
+		std::erase_if(a_value, [](wchar_t a_ch) { return std::iswspace(a_ch) != 0; });
+		std::ranges::transform(a_value, a_value.begin(), [](wchar_t a_ch) { return std::towupper(a_ch); });
+
+		using Key = RE::BSWin32GamepadDevice::Key;
+		static const std::unordered_map<std::wstring, std::uint32_t> buttons{
+			{ L"UP", Key::kUp }, { L"DOWN", Key::kDown }, { L"LEFT", Key::kLeft }, { L"RIGHT", Key::kRight },
+			{ L"BACK", Key::kBack }, { L"L3", Key::kLeftThumb }, { L"R3", Key::kRightThumb },
+			{ L"LB", Key::kLeftShoulder }, { L"RB", Key::kRightShoulder },
+			{ L"LT", Key::kLeftTrigger }, { L"RT", Key::kRightTrigger },
+			{ L"A", Key::kA }, { L"B", Key::kB }, { L"X", Key::kX }, { L"Y", Key::kY }
+		};
+		const auto it = buttons.find(a_value);
+		return it != buttons.end() ? std::optional{ it->second } : std::nullopt;
+	}
+
 	void LoadConfig()
 	{
 		wchar_t executable[REX::W32::MAX_PATH]{};
@@ -101,6 +124,13 @@ namespace
 		} else {
 			g_wheelKey = kDefaultWheelKey;
 			SKSE::log::warn("Invalid wheel hotkey in FollowerCombatRevo.ini; using G");
+		}
+
+		REX::W32::GetPrivateProfileStringW(
+			L"Input", L"GamepadHotkey", L"None", value, static_cast<std::uint32_t>(std::size(value)), path.c_str());
+		g_wheelGamepadButton = ParseGamepadButton(value);
+		if (g_wheelGamepadButton) {
+			SKSE::log::info("Wheel gamepad button loaded with code {}", *g_wheelGamepadButton);
 		}
 
 		REX::W32::GetPrivateProfileStringW(
@@ -255,7 +285,9 @@ namespace
 			}
 			segmentClip.Invoke("beginFill", fillArgs);
 
-			const auto mid = -std::numbers::pi / 2.0 + (selectedLayer ? 0 : i) * sector;
+			// Sector 0 starts at the top, as in SelectDirection and the web wheel.
+			const auto center = slots == 1 ? 0.0 : sector / 2;
+			const auto mid = -std::numbers::pi / 2.0 + (selectedLayer ? 0 : i) * sector + center;
 			const auto start = mid - sector / 2 + gap;
 			const auto end = mid + sector / 2 - gap;
 			auto invokePoint = [&segmentClip](const char* a_method, double a_x, double a_y) {
@@ -389,8 +421,8 @@ namespace
 			_preferredHandle.reset();
 			_activeHandle.reset();
 			_combatMode = false;
-			_wheelOpen = false;
-			QueueWheelRemoval();
+			CloseWheel();
+			UnlockControls();
 		}
 
 		void Save(const SKSE::SerializationInterface* a_serialization) const
@@ -521,27 +553,36 @@ namespace
 			}
 
 			if (auto* ui = RE::UI::GetSingleton(); ui && ui->GameIsPaused()) {
-				if (_wheelOpen) {
-					_wheelOpen = false;
-					QueueWheelRemoval();
-				}
+				CloseWheel();
+				UnlockControls();
 				return RE::BSEventNotifyControl::kContinue;
 			}
 
 			for (auto* event = *a_events; event; event = event->next) {
-				if (auto* button = event->AsButtonEvent();
-					button && button->GetDevice() == RE::INPUT_DEVICE::kKeyboard && button->GetIDCode() == g_wheelKey) {
+				const auto* button = event->AsButtonEvent();
+				if (button && IsWheelButton(*button)) {
 					if (button->IsDown()) {
 						OpenWheel();
 					} else if (button->IsUp()) {
 						CommitWheel();
+						// Stay locked after a cancel until the key is released, so that
+						// the click that cancelled does not reach the game.
+						UnlockControls();
 					}
 					continue;
 				}
 
-				if (_wheelOpen) {
-					if (auto* mouse = event->AsMouseMoveEvent()) {
-						UpdateWheel(mouse->mouseInputX, mouse->mouseInputY);
+				if (!_wheelOpen) {
+					continue;
+				}
+				if (button && button->GetDevice() == RE::INPUT_DEVICE::kMouse &&
+				    button->GetIDCode() == RE::BSWin32MouseDevice::Key::kRightButton && button->IsDown()) {
+					CloseWheel();
+				} else if (const auto* mouse = event->AsMouseMoveEvent()) {
+					MovePointer(mouse->mouseInputX, mouse->mouseInputY);
+				} else if (const auto* stick = event->AsThumbstickEvent(); stick && stick->IsRight()) {
+					if (std::hypot(stick->xValue, stick->yValue) >= kStickDeadZone) {
+						SelectDirection(stick->xValue, stick->yValue);
 					}
 				}
 			}
@@ -551,6 +592,45 @@ namespace
 
 	private:
 		Controller() = default;
+
+		[[nodiscard]] static bool IsWheelButton(const RE::ButtonEvent& a_button)
+		{
+			switch (a_button.GetDevice()) {
+			case RE::INPUT_DEVICE::kKeyboard:
+				return a_button.GetIDCode() == g_wheelKey;
+			case RE::INPUT_DEVICE::kGamepad:
+				return g_wheelGamepadButton && a_button.GetIDCode() == *g_wheelGamepadButton;
+			default:
+				return false;
+			}
+		}
+
+		// Stops the camera and attacks from reacting while choosing. These flags are
+		// not part of the save, unlike the ones behind Papyrus' DisablePlayerControls.
+		void LockControls()
+		{
+			auto* controls = RE::PlayerControls::GetSingleton();
+			if (!controls) {
+				return;
+			}
+			const std::array<const void*, 2> wanted{ controls->lookHandler, controls->attackBlockHandler };
+			for (auto* handler : controls->handlers) {
+				if (handler && std::ranges::find(wanted, static_cast<const void*>(handler)) != wanted.end() &&
+				    handler->IsInputEventHandlingEnabled()) {
+					handler->SetInputEventHandlingEnabled(false);
+					_lockedHandlers.push_back(handler);
+				}
+			}
+			controls->data.lookInputVec = {};
+		}
+
+		void UnlockControls()
+		{
+			for (auto* handler : _lockedHandlers) {
+				handler->SetInputEventHandlingEnabled(true);
+			}
+			_lockedHandlers.clear();
+		}
 
 		[[nodiscard]] bool IsFollower(const RE::Actor* a_actor) const
 		{
@@ -856,23 +936,33 @@ namespace
 			_wheelX = 0.0F;
 			_wheelY = 0.0F;
 			_wheelOpen = true;
+			LockControls();
 			QueueWheelDraw(_wheelHandles, _wheelIndex);
 			if (!webWheelOpen) NotifyWheelSelection();
 		}
 
-		void UpdateWheel(std::int32_t a_deltaX, std::int32_t a_deltaY)
+		void MovePointer(std::int32_t a_deltaX, std::int32_t a_deltaY)
+		{
+			_wheelX += static_cast<float>(a_deltaX);
+			_wheelY += static_cast<float>(a_deltaY);
+			const auto length = std::hypot(_wheelX, _wheelY);
+			if (length > kPointerRange) {
+				_wheelX *= kPointerRange / length;
+				_wheelY *= kPointerRange / length;
+			}
+			if (length >= kPointerDeadZone) {
+				SelectDirection(_wheelX, -_wheelY);
+			}
+		}
+
+		// a_y points up.
+		void SelectDirection(float a_x, float a_y)
 		{
 			if (_wheelHandles.size() < 2) {
 				return;
 			}
 
-			_wheelX += static_cast<float>(a_deltaX);
-			_wheelY += static_cast<float>(a_deltaY);
-			if ((_wheelX * _wheelX) + (_wheelY * _wheelY) < 1.0F) {
-				return;
-			}
-
-			auto angle = std::atan2(_wheelX, -_wheelY);
+			auto angle = std::atan2(a_x, a_y);
 			if (angle < 0.0F) {
 				angle += 2.0F * std::numbers::pi_v<float>;
 			}
@@ -887,13 +977,20 @@ namespace
 			}
 		}
 
+		void CloseWheel()
+		{
+			if (_wheelOpen) {
+				_wheelOpen = false;
+				QueueWheelRemoval();
+			}
+		}
+
 		void CommitWheel()
 		{
 			if (!_wheelOpen) {
 				return;
 			}
-			_wheelOpen = false;
-			QueueWheelRemoval();
+			CloseWheel();
 			if (_wheelIndex >= _wheelHandles.size()) {
 				return;
 			}
@@ -967,6 +1064,7 @@ namespace
 		float                        _wheelX{ 0.0F };
 		float                        _wheelY{ 0.0F };
 		bool                         _wheelOpen{ false };
+		std::vector<RE::PlayerInputHandler*> _lockedHandlers;
 
 		std::atomic<std::uint64_t> _generation{ 0 };
 		std::atomic_bool           _tickPending{ false };
