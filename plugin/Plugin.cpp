@@ -24,7 +24,10 @@ namespace
 	constexpr auto       kDefaultWheelKey = RE::BSKeyboardDevice::Keys::kG;
 	constexpr float      kHiddenDepth = 10000.0F;
 	constexpr float      kRestoreRadius = 150.0F;
-	constexpr auto       kCombatExitDelay = 4s;
+	// Followers farther away than this are not travelling with the player.
+	constexpr float      kFollowerRange = 6000.0F;
+	constexpr auto       kWatchInterval = 1s;
+	constexpr int        kCalmTicksToFinish = 4;
 	constexpr std::uint32_t kSerializationID = 'FCRV';
 	constexpr std::uint32_t kStateRecord = 'STAT';
 	constexpr std::uint32_t kStateVersion = 1;
@@ -380,7 +383,6 @@ namespace
 		void Reset()
 		{
 			++_generation;
-			_restoreScheduled = false;
 			RestoreAll(false);
 			_followers.clear();
 			_wheelHandles.clear();
@@ -496,10 +498,15 @@ namespace
 				return RE::BSEventNotifyControl::kContinue;
 			}
 
-			if (a_event->newState == RE::ACTOR_COMBAT_STATE::kCombat && IsPlayerOrFollower(actor)) {
-				BeginCombat();
-			} else if (_combatMode && a_event->newState == RE::ACTOR_COMBAT_STATE::kNone) {
-				ScheduleCombatExit();
+			if (a_event->newState == RE::ACTOR_COMBAT_STATE::kCombat &&
+			    (actor == RE::PlayerCharacter::GetSingleton() || IsWithPlayer(actor))) {
+				// Hiding actors stops their combat, which raises more of these events, so
+				// leave the event dispatch first. The watcher detects the end of combat.
+				if (auto* tasks = SKSE::GetTaskInterface()) {
+					tasks->AddTask([generation = _generation.load()]() {
+						GetSingleton().BeginCombat(generation);
+					});
+				}
 			}
 
 			return RE::BSEventNotifyControl::kContinue;
@@ -555,9 +562,25 @@ namespace
 			       (_currentFollowerFaction && a_actor->IsInFaction(_currentFollowerFaction));
 		}
 
-		[[nodiscard]] bool IsPlayerOrFollower(const RE::Actor* a_actor) const
+		// Excludes followers told to wait or left elsewhere, mounts and summons.
+		[[nodiscard]] bool IsWithPlayer(const RE::Actor* a_actor) const
 		{
-			return a_actor == RE::PlayerCharacter::GetSingleton() || IsFollower(a_actor);
+			const auto* player = RE::PlayerCharacter::GetSingleton();
+			if (!player || !IsFollower(a_actor) || !a_actor->Is3DLoaded() ||
+			    a_actor->IsAMount() || a_actor->IsSummoned() || a_actor->IsCommandedActor()) {
+				return false;
+			}
+
+			auto* values = const_cast<RE::Actor*>(a_actor)->AsActorValueOwner();
+			if (values->GetActorValue(RE::ActorValue::kWaitingForPlayer) > 0.0F) {
+				return false;
+			}
+
+			const auto* worldspace = player->GetWorldspace();
+			const bool  sameSpace = worldspace ? a_actor->GetWorldspace() == worldspace :
+			                                     a_actor->GetParentCell() == player->GetParentCell();
+			return sameSpace &&
+			       player->GetPosition().GetSquaredDistance(a_actor->GetPosition()) <= kFollowerRange * kFollowerRange;
 		}
 
 		[[nodiscard]] std::vector<RE::ActorHandle> FindFollowers() const
@@ -565,7 +588,7 @@ namespace
 			std::vector<RE::ActorHandle> result;
 			if (auto* lists = RE::ProcessLists::GetSingleton()) {
 				lists->ForAllActors([this, &result](RE::Actor* a_actor) {
-					if (IsFollower(a_actor)) {
+					if (IsWithPlayer(a_actor)) {
 						const auto handle = a_actor->GetHandle();
 						if (std::ranges::find(result, handle) == result.end()) {
 							result.push_back(handle);
@@ -577,11 +600,9 @@ namespace
 			return result;
 		}
 
-		void BeginCombat()
+		void BeginCombat(std::uint64_t a_generation)
 		{
-			if (_combatMode) {
-				++_generation;
-				_restoreScheduled = false;
+			if (_combatMode || a_generation != _generation) {
 				return;
 			}
 
@@ -598,8 +619,8 @@ namespace
 
 			_activeHandle = SelectInitialFollower(handles);
 			_combatMode = true;
-			++_generation;
-			_restoreScheduled = false;
+			_calmTicks = 0;
+			const auto generation = ++_generation;
 
 			for (auto& state : _followers) {
 				if (state.handle != _activeHandle) {
@@ -609,6 +630,7 @@ namespace
 
 			NotifyActive("Combat: ");
 			SKSE::log::info("Combat mode started with {} followers", _followers.size());
+			StartWatcher(generation);
 		}
 
 		[[nodiscard]] RE::ActorHandle SelectInitialFollower(
@@ -713,30 +735,96 @@ namespace
 			return false;
 		}
 
-		void ScheduleCombatExit()
+		// Combat events can arrive before IsInCombat() settles, so the end of combat
+		// is polled instead of relying on a final event.
+		void StartWatcher(std::uint64_t a_generation)
 		{
-			if (!_combatMode || AnyoneStillInCombat() || _restoreScheduled.exchange(true)) {
-				return;
-			}
-
-			const auto generation = _generation.load();
-			std::thread([generation]() {
-				std::this_thread::sleep_for(kCombatExitDelay);
-				if (auto* tasks = SKSE::GetTaskInterface()) {
-					tasks->AddTask([generation]() {
-						GetSingleton().TryFinishCombat(generation);
-					});
+			_tickPending = false;
+			std::thread([this, a_generation]() {
+				while (true) {
+					std::this_thread::sleep_for(kWatchInterval);
+					if (a_generation != _generation) {
+						return;
+					}
+					auto* tasks = SKSE::GetTaskInterface();
+					if (tasks && !_tickPending.exchange(true)) {
+						tasks->AddTask([this, a_generation]() {
+							_tickPending = false;
+							Tick(a_generation);
+						});
+					}
 				}
 			}).detach();
 		}
 
-		void TryFinishCombat(std::uint64_t a_generation)
+		void Tick(std::uint64_t a_generation)
 		{
-			_restoreScheduled = false;
-			if (!_combatMode || a_generation != _generation || AnyoneStillInCombat()) {
+			if (!_combatMode || a_generation != _generation) {
+				return;
+			}
+			if (auto* ui = RE::UI::GetSingleton(); ui && ui->GameIsPaused()) {
 				return;
 			}
 
+			RemoveLostFollowers();
+			AddNewFollowers();
+			if (_followers.empty()) {
+				FinishCombat();
+				return;
+			}
+			if (!_activeHandle) {
+				PromoteFollower();
+			}
+
+			_calmTicks = AnyoneStillInCombat() ? 0 : _calmTicks + 1;
+			if (_calmTicks >= kCalmTicksToFinish) {
+				FinishCombat();
+			}
+		}
+
+		// Drops followers that died, were dismissed or no longer exist.
+		void RemoveLostFollowers()
+		{
+			std::erase_if(_followers, [this](FollowerState& a_state) {
+				const auto actor = a_state.handle.get();
+				if (actor && IsFollower(actor.get())) {
+					return false;
+				}
+				// Never leave a body or a dismissed follower hidden.
+				Restore(a_state, 0, 1);
+				if (a_state.handle == _activeHandle) {
+					_activeHandle.reset();
+				}
+				return true;
+			});
+		}
+
+		void AddNewFollowers()
+		{
+			for (const auto& handle : FindFollowers()) {
+				if (std::ranges::find(_followers, handle, &FollowerState::handle) != _followers.end()) {
+					continue;
+				}
+				auto& state = _followers.emplace_back(FollowerState{ .handle = handle });
+				if (_activeHandle) {
+					Suspend(state);
+				}
+				SKSE::log::info("Follower joined during combat");
+			}
+		}
+
+		void PromoteFollower()
+		{
+			auto next = std::ranges::find(_followers, _preferredHandle, &FollowerState::handle);
+			if (next == _followers.end()) {
+				next = _followers.begin();
+			}
+			SwitchActiveFollower(next->handle);
+		}
+
+		void FinishCombat()
+		{
+			++_generation;
 			RestoreAll(true);
 			_followers.clear();
 			_activeHandle.reset();
@@ -749,7 +837,7 @@ namespace
 			_wheelHandles.clear();
 			if (_combatMode) {
 				for (const auto& state : _followers) {
-					if (state.handle.get()) {
+					if (const auto actor = state.handle.get(); actor && !actor->IsDead()) {
 						_wheelHandles.push_back(state.handle);
 					}
 				}
@@ -827,18 +915,18 @@ namespace
 			auto newIt = std::ranges::find_if(_followers, [&a_selected](const FollowerState& a_state) {
 				return a_state.handle == a_selected;
 			});
-			if (newIt == _followers.end()) {
+			const auto newActor = a_selected.get();
+			if (newIt == _followers.end() || !newActor || newActor->IsDead()) {
 				return;
 			}
 
-			if (oldIt != _followers.end()) {
+			// A dead active follower stays where it fell.
+			if (oldIt != _followers.end() && IsFollower(oldIt->handle.get().get())) {
 				Suspend(*oldIt);
 			}
 			Restore(*newIt, 0, 1);
 			_activeHandle = a_selected;
-			if (const auto actor = a_selected.get()) {
-				actor->EvaluatePackage(true, true);
-			}
+			newActor->EvaluatePackage(true, true);
 			NotifyActive("Activo: ");
 			SKSE::log::info("Active follower changed");
 		}
@@ -881,7 +969,8 @@ namespace
 		bool                         _wheelOpen{ false };
 
 		std::atomic<std::uint64_t> _generation{ 0 };
-		std::atomic_bool           _restoreScheduled{ false };
+		std::atomic_bool           _tickPending{ false };
+		int                        _calmTicks{ 0 };
 		std::vector<SerializedFollowerState> _pendingRestore;
 	};
 

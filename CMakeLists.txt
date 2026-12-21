@@ -45,4 +45,7 @@ set(WHEEL_DIR Magelight/FollowerCombatRevo/views/wheel)
 foreach(asset index.html wheel.css wheel.js "Sovngarde Light.ttf" OFL.txt)
 	configure_file("${WHEEL_DIR}/${asset}" "${DIST_DIR}/${WHEEL_DIR}/${asset}" COPYONLY)
 endforeach()
-configure_file(config/FollowerCombatRevo.ini "${DIST_DIR}/SKSE/Plugins/FollowerCombatRevo.ini" COPYONLY)
+# dist/ may be linked into a mod manager, so keep an INI the user has edited.
+if(NOT EXISTS "${DIST_DIR}/SKSE/Plugins/FollowerCombatRevo.ini")
+	configure_file(config/FollowerCombatRevo.ini "${DIST_DIR}/SKSE/Plugins/FollowerCombatRevo.ini" COPYONLY)
+endif()
