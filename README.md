@@ -42,3 +42,8 @@ El resultado queda en `build/release/dist`, con la misma estructura que la carpe
 - Cabeceras de Magelight UI: ver `plugin/webbridge/vendor/MagelightUI/LICENSE`
 - Fuente Sovngarde Light, © 2016 mjorka: SIL OFL 1.1, ver
   `Magelight/FollowerCombatRevo/views/wheel/OFL.txt`
+
+## Licencia
+
+El código de este mod se publica bajo la licencia [MIT](LICENSE). Los componentes de
+terceros conservan sus propias licencias.
