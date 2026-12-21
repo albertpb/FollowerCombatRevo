@@ -1,0 +1,6 @@
+/build*/
+/out/
+.vs/
+.idea/
+CMakeUserPresets.json
+*.zip

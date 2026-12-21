@@ -1,0 +1,11 @@
+{
+  "$schema": "https://raw.githubusercontent.com/microsoft/vcpkg/master/scripts/vcpkg.schema.json",
+  "name": "follower-combat-revo",
+  "version-semver": "0.1.0",
+  "supports": "windows & x64",
+  "builtin-baseline": "fc3f61366102c1f0d4547c06d03c523bb18c13a7",
+  "dependencies": [
+    "rapidcsv",
+    "spdlog"
+  ]
+}

@@ -1,0 +1,247 @@
+@font-face {
+  font-family: "Sovngarde";
+  src: url("./Sovngarde Light.ttf") format("truetype");
+  font-weight: 400;
+}
+
+:root {
+  --gold: #d5a45e;
+  --gold-bright: #f0c982;
+  --gold-dark: #725231;
+  --parchment: #eadbc4;
+}
+
+html, body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  background: transparent;
+  pointer-events: none;
+  user-select: none;
+}
+
+body { display: grid; place-items: center; }
+#wheel { width: 43.2vmin; height: 43.2vmin; }
+svg { display: block; width: 100%; height: 100%; }
+
+.outer-rim {
+  fill: #0d0a08;
+  stroke: url(#gold);
+  stroke-width: 2.2;
+}
+.wheel-surface {
+  fill: url(#panel);
+  stroke: #503b24;
+  stroke-width: 5;
+}
+.texture {
+  fill: url(#panel);
+  filter: url(#grain);
+  opacity: .18;
+}
+.hairline, .inlay {
+  fill: none;
+  stroke: #8f6b3d;
+  stroke-width: 1;
+}
+.outer-line { stroke: #c29553; stroke-opacity: .78; }
+.inner-ring-line { stroke: #725231; stroke-opacity: .8; }
+.pattern-ring {
+  fill: url(#nordic);
+  stroke: #9a7444;
+  stroke-width: .6;
+  opacity: .32;
+}
+.pattern-ring + .hairline { stroke: #9a7444; }
+.face { fill: transparent; }
+.token,
+.token-ring { display: none; }
+.chosen .face {
+  fill: #a96c20;
+  fill-opacity: .3;
+}
+.divider {
+  stroke: #735535;
+  stroke-width: .85;
+}
+.accent {
+  display: none;
+  fill: none;
+  stroke: var(--gold-bright);
+  stroke-linecap: square;
+  stroke-width: 3;
+  filter: drop-shadow(0 0 3px #d5a45e);
+}
+.chosen .accent { display: inline; }
+.hub-bezel {
+  fill: #0c0907;
+  stroke: url(#gold);
+  stroke-width: 2;
+}
+.hub {
+  fill: url(#hub);
+  stroke: #5d452b;
+  stroke-width: 1;
+}
+.hub-line { stroke: #957044; stroke-opacity: .72; }
+.hub-ornament {
+  fill: none;
+  stroke: #aa814d;
+  stroke-width: .8;
+  opacity: .75;
+}
+.inlay { stroke: #a37a45; stroke-opacity: .85; }
+.cardinal-ornaments {
+  fill: #16100b;
+  stroke: #b58a4e;
+  stroke-width: .8;
+  filter: drop-shadow(0 0 2px #7b572c);
+}
+text {
+  fill: #d9c9b1;
+  font-family: "Sovngarde", Georgia, serif;
+  letter-spacing: .025em;
+  text-anchor: middle;
+}
+.chosen text {
+  fill: #f4d49b;
+  filter: drop-shadow(0 1px 2px #000);
+}
+#name {
+  fill: #f1d29a;
+  font-size: 21px;
+  filter: drop-shadow(0 1px 2px #000);
+}
+
+html[data-theme="uiextensions"] #wheel {
+  height: 58vmin;
+  width: 58vmin;
+}
+html[data-theme="uiextensions"] .outer-rim {
+  fill: rgba(0, 0, 0, .72);
+  stroke: #d4d3d8;
+  stroke-width: 2.4;
+}
+html[data-theme="uiextensions"] .wheel-surface {
+  fill: rgba(0, 0, 0, .06);
+  stroke: #55545a;
+  stroke-width: 3;
+}
+html[data-theme="uiextensions"] .wheel-frame {
+  filter: drop-shadow(0 4px 6px #000);
+}
+html[data-theme="uiextensions"] .texture,
+html[data-theme="uiextensions"] .pattern-ring,
+html[data-theme="uiextensions"] .inner-ring-line,
+html[data-theme="uiextensions"] .hub-line,
+html[data-theme="uiextensions"] .hub-ornament,
+html[data-theme="uiextensions"] .inlay,
+html[data-theme="uiextensions"] .cardinal-ornaments {
+  display: none;
+}
+html[data-theme="uiextensions"] .outer-line {
+  stroke: #77767d;
+  stroke-width: 1.2;
+}
+html[data-theme="uiextensions"] .divider {
+  stroke: #bdbcc2;
+  stroke-width: 1.7;
+}
+html[data-theme="uiextensions"] .chosen .face {
+  fill: #d8d8dc;
+  fill-opacity: .18;
+}
+html[data-theme="uiextensions"] .accent {
+  stroke: #f1f1f3;
+  stroke-width: 2.8;
+  filter: drop-shadow(0 0 2px #fff);
+}
+html[data-theme="uiextensions"] .hub-bezel {
+  fill: rgba(0, 0, 0, .76);
+  stroke: #f0f0f2;
+  stroke-width: 2.5;
+}
+html[data-theme="uiextensions"] .hub {
+  fill: rgba(0, 0, 0, .08);
+  stroke: #8b8a90;
+  stroke-width: 1;
+}
+html[data-theme="uiextensions"] text {
+  fill: #efedf0;
+  letter-spacing: .015em;
+  filter: drop-shadow(0 1px 2px #000);
+}
+html[data-theme="uiextensions"] .chosen text,
+html[data-theme="uiextensions"] #name {
+  fill: #fff;
+}
+
+html[data-theme="oathvein"] #wheel {
+  height: 66vmin;
+  width: 66vmin;
+}
+html[data-theme="oathvein"] .wheel-frame {
+  filter: none;
+}
+html[data-theme="oathvein"] .outer-rim,
+html[data-theme="oathvein"] .wheel-surface,
+html[data-theme="oathvein"] .texture,
+html[data-theme="oathvein"] .hairline,
+html[data-theme="oathvein"] .pattern-ring,
+html[data-theme="oathvein"] .face,
+html[data-theme="oathvein"] .divider,
+html[data-theme="oathvein"] .accent,
+html[data-theme="oathvein"] .hub-ornament,
+html[data-theme="oathvein"] .inlay,
+html[data-theme="oathvein"] .cardinal-ornaments {
+  display: none;
+}
+html[data-theme="oathvein"] .token-ring,
+html[data-theme="oathvein"] .token {
+  display: inline;
+}
+html[data-theme="oathvein"] .token-ring {
+  fill: none;
+  stroke: #171817;
+  stroke-dasharray: 82 8 24 5;
+  stroke-linecap: square;
+  stroke-width: 8;
+}
+html[data-theme="oathvein"] .token {
+  fill: url(#oath-brush);
+  filter: drop-shadow(0 5px 7px #000);
+  stroke: #383a38;
+  stroke-width: 1.8;
+}
+html[data-theme="oathvein"] .chosen .token-ring {
+  stroke: #873e34;
+}
+html[data-theme="oathvein"] .chosen .token {
+  fill: rgba(28, 16, 14, .94);
+  stroke: #a24b3d;
+}
+html[data-theme="oathvein"] .hub-bezel {
+  fill: rgba(7, 8, 8, .92);
+  stroke: #232524;
+  stroke-dasharray: 92 7 31 5;
+  stroke-width: 7;
+}
+html[data-theme="oathvein"] .hub {
+  fill: rgba(12, 13, 13, .82);
+  stroke: #767975;
+  stroke-width: 1.5;
+}
+html[data-theme="oathvein"] text {
+  fill: #e5e5e2;
+  font-family: Arial, sans-serif;
+  font-weight: 600;
+  letter-spacing: 0;
+  filter: drop-shadow(0 2px 2px #000);
+}
+html[data-theme="oathvein"] .chosen text {
+  fill: #fff;
+}
+html[data-theme="oathvein"] #name {
+  fill: #f2f2ef;
+  font-size: 17px;
+}

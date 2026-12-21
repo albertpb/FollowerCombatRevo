@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en" data-theme="skyrim">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Follower wheel</title>
+  <link rel="stylesheet" href="wheel.css">
+  <script defer src="wheel.js"></script>
+</head>
+<body>
+  <main id="wheel" hidden>
+    <svg viewBox="-214 -214 428 428" role="img" aria-labelledby="name">
+      <defs>
+        <radialGradient id="panel" cx="44%" cy="38%" r="68%">
+          <stop offset="0" stop-color="#33271b"/>
+          <stop offset="0.52" stop-color="#211912"/>
+          <stop offset="0.88" stop-color="#17120e"/>
+          <stop offset="1" stop-color="#0d0a08"/>
+        </radialGradient>
+        <radialGradient id="hub" cx="45%" cy="35%" r="72%">
+          <stop offset="0" stop-color="#302419"/>
+          <stop offset="0.72" stop-color="#18120e"/>
+          <stop offset="1" stop-color="#0c0907"/>
+        </radialGradient>
+        <linearGradient id="gold" x1="0" y1="0" x2="1" y2="1">
+          <stop stop-color="#f0c982"/>
+          <stop offset="0.22" stop-color="#8e6a39"/>
+          <stop offset="0.52" stop-color="#d5a45e"/>
+          <stop offset="0.78" stop-color="#6d4d29"/>
+          <stop offset="1" stop-color="#c49450"/>
+        </linearGradient>
+        <pattern id="nordic" width="40" height="40" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+          <path d="M0 20L20 0l20 20-20 20zM7 20L20 7l13 13-13 13z"/>
+          <path d="M-8 20h56M20-8v56"/>
+        </pattern>
+        <pattern id="oath-brush" width="14" height="14" patternUnits="userSpaceOnUse">
+          <rect width="14" height="14" fill="#0a0b0b"/>
+          <path d="M-3 4L17-2M-3 9L17 3M-3 14L17 8M2 17L17 12" stroke="#282928" stroke-width="1" opacity=".62"/>
+          <path d="M-2 12L12-2M5 17L17 5" stroke="#151616" stroke-width="2" opacity=".8"/>
+        </pattern>
+        <filter id="wheel-shadow" x="-30%" y="-30%" width="160%" height="160%">
+          <feDropShadow dx="0" dy="5" stdDeviation="7" flood-color="#000" flood-opacity=".9"/>
+          <feDropShadow dx="0" dy="0" stdDeviation="2" flood-color="#d5a45e" flood-opacity=".28"/>
+        </filter>
+        <filter id="grain" x="-10%" y="-10%" width="120%" height="120%">
+          <feTurbulence type="fractalNoise" baseFrequency=".8" numOctaves="3" seed="17" result="noise"/>
+          <feColorMatrix in="noise" type="saturate" values="0" result="mono"/>
+          <feComposite in="mono" in2="SourceAlpha" operator="in" result="masked-noise"/>
+          <feBlend in="SourceGraphic" in2="masked-noise" mode="soft-light"/>
+        </filter>
+        <path id="diamond" d="M0-8L8 0 0 8-8 0zM0-4L4 0 0 4-4 0z"/>
+      </defs>
+      <g class="wheel-frame" filter="url(#wheel-shadow)">
+        <circle class="outer-rim" r="202"/>
+        <circle class="wheel-surface" r="198"/>
+        <circle class="texture" r="194"/>
+        <circle class="hairline outer-line" r="191"/>
+        <path class="pattern-ring" d="M0-189A189 189 0 1 1 0 189A189 189 0 1 1 0-189M0-179A179 179 0 1 0 0 179A179 179 0 1 0 0-179" fill-rule="evenodd"/>
+        <circle class="hairline inner-ring-line" r="176"/>
+        <g id="sectors"></g>
+        <circle class="hub-bezel" r="76"/>
+        <circle class="hub" r="71"/>
+        <circle class="hairline hub-line" r="66"/>
+        <path class="hub-ornament" d="M-46 0l12-7 10 7-10 7zm92 0L34-7 24 0l10 7zM0-55l-6 9 6 8 6-8zm0 110l-6-9 6-8 6 8z"/>
+        <path class="inlay" d="M-27-32h15l6-4 6 4 6-4 6 4h15M-27 32h15l6 4 6-4 6 4 6-4h15"/>
+        <text id="name" y="0" dy=".34em"></text>
+      </g>
+      <g class="cardinal-ornaments" aria-hidden="true">
+        <g transform="translate(0 -201)"><use href="#diamond"/><use href="#diamond" x="-11"/><use href="#diamond" x="11"/></g>
+        <g transform="translate(201 0) rotate(90)"><use href="#diamond"/><use href="#diamond" x="-11"/><use href="#diamond" x="11"/></g>
+        <g transform="translate(0 201)"><use href="#diamond"/><use href="#diamond" x="-11"/><use href="#diamond" x="11"/></g>
+        <g transform="translate(-201 0) rotate(90)"><use href="#diamond"/><use href="#diamond" x="-11"/><use href="#diamond" x="11"/></g>
+      </g>
+    </svg>
+  </main>
+</body>
+</html>
