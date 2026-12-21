@@ -36,6 +36,8 @@ namespace
 	constexpr std::uint32_t kSerializationID = 'FCRV';
 	constexpr std::uint32_t kStateRecord = 'STAT';
 	constexpr std::uint32_t kStateVersion = 1;
+	constexpr std::uint32_t kPreferredRecord = 'PREF';
+	constexpr std::uint32_t kPreferredVersion = 1;
 	constexpr std::uint32_t kMaxSerializedFollowers = 128;
 	std::uint32_t g_wheelKey = kDefaultWheelKey;
 	std::optional<std::uint32_t> g_wheelGamepadButton;
@@ -427,7 +429,16 @@ namespace
 
 		void Save(const SKSE::SerializationInterface* a_serialization) const
 		{
-			if (!a_serialization || !a_serialization->OpenRecord(kStateRecord, kStateVersion)) {
+			if (!a_serialization) {
+				return;
+			}
+			if (const auto preferred = _preferredHandle.get()) {
+				const auto formID = preferred->GetFormID();
+				if (!a_serialization->WriteRecord(kPreferredRecord, kPreferredVersion, formID)) {
+					SKSE::log::error("Could not serialize preferred follower {:08X}", formID);
+				}
+			}
+			if (!a_serialization->OpenRecord(kStateRecord, kStateVersion)) {
 				return;
 			}
 
@@ -457,6 +468,7 @@ namespace
 		void Load(const SKSE::SerializationInterface* a_serialization)
 		{
 			_pendingRestore.clear();
+			_pendingPreferred = 0;
 			if (!a_serialization) {
 				return;
 			}
@@ -465,6 +477,14 @@ namespace
 			std::uint32_t version = 0;
 			std::uint32_t length = 0;
 			while (a_serialization->GetNextRecordInfo(type, version, length)) {
+				if (type == kPreferredRecord && version == kPreferredVersion) {
+					RE::FormID formID = 0;
+					if (!a_serialization->ReadRecordData(formID) ||
+					    !a_serialization->ResolveFormID(formID, _pendingPreferred)) {
+						_pendingPreferred = 0;
+					}
+					continue;
+				}
 				if (type != kStateRecord || version != kStateVersion) {
 					continue;
 				}
@@ -490,6 +510,11 @@ namespace
 
 		void RestoreLoadedGame()
 		{
+			if (const auto formID = std::exchange(_pendingPreferred, 0)) {
+				if (auto* actor = RE::TESForm::LookupByID<RE::Actor>(formID)) {
+					_preferredHandle = actor->GetHandle();
+				}
+			}
 			if (_pendingRestore.empty()) {
 				return;
 			}
@@ -513,7 +538,7 @@ namespace
 			}
 			_pendingRestore.clear();
 			if (!recovered.empty()) {
-				RE::DebugNotification("Follower Combat Revo: followers recuperados al cargar");
+				RE::DebugNotification("Followers recuperados al cargar");
 			}
 		}
 
@@ -530,8 +555,9 @@ namespace
 				return RE::BSEventNotifyControl::kContinue;
 			}
 
-			if (a_event->newState == RE::ACTOR_COMBAT_STATE::kCombat &&
-			    (actor == RE::PlayerCharacter::GetSingleton() || IsWithPlayer(actor))) {
+			// The target matters too: an enemy often engages before the party reacts.
+			const auto* target = a_event->targetActor ? a_event->targetActor->As<RE::Actor>() : nullptr;
+			if (a_event->newState == RE::ACTOR_COMBAT_STATE::kCombat && (IsInParty(actor) || IsInParty(target))) {
 				// Hiding actors stops their combat, which raises more of these events, so
 				// leave the event dispatch first. The watcher detects the end of combat.
 				if (auto* tasks = SKSE::GetTaskInterface()) {
@@ -642,6 +668,11 @@ namespace
 			       (_currentFollowerFaction && a_actor->IsInFaction(_currentFollowerFaction));
 		}
 
+		[[nodiscard]] bool IsInParty(const RE::Actor* a_actor) const
+		{
+			return a_actor && (a_actor == RE::PlayerCharacter::GetSingleton() || IsWithPlayer(a_actor));
+		}
+
 		// Excludes followers told to wait or left elsewhere, mounts and summons.
 		[[nodiscard]] bool IsWithPlayer(const RE::Actor* a_actor) const
 		{
@@ -708,7 +739,7 @@ namespace
 				}
 			}
 
-			NotifyActive("Combat: ");
+			NotifyActive("En combate: ");
 			SKSE::log::info("Combat mode started with {} followers", _followers.size());
 			StartWatcher(generation);
 		}
@@ -768,6 +799,63 @@ namespace
 			a_state.suspended = true;
 		}
 
+		// Returns how far along the segment the first obstacle is, from 0 to 1.
+		[[nodiscard]] static std::optional<float> CastRay(const RE::NiPoint3& a_from, const RE::NiPoint3& a_to)
+		{
+			auto* tes = RE::TES::GetSingleton();
+			if (!tes) {
+				return std::nullopt;
+			}
+			const auto      scale = RE::bhkWorld::GetWorldScale();
+			RE::bhkPickData pick;
+			pick.rayInput.from = RE::hkVector4(a_from * scale);
+			pick.rayInput.to = RE::hkVector4(a_to * scale);
+			pick.rayInput.filterInfo = static_cast<std::uint32_t>(RE::COL_LAYER::kLOS);
+			tes->Pick(pick);
+			return pick.rayOutput.HasHit() ? std::optional{ pick.rayOutput.hitFraction } : std::nullopt;
+		}
+
+		// Spreads followers around the player, starting behind, and only where nothing
+		// is in the way and there is ground at a similar height.
+		[[nodiscard]] static RE::NiPoint3 FindRestorePosition(
+			const RE::PlayerCharacter& a_player, std::size_t a_index, std::size_t a_count)
+		{
+			constexpr float       pi = std::numbers::pi_v<float>;
+			constexpr float       rayHeight = 70.0F;
+			constexpr float       maxDrop = 100.0F;
+			constexpr float       bodyRadius = 30.0F;
+			constexpr std::size_t directions = 8;
+
+			const auto origin = a_player.GetPosition();
+			const auto heading = a_player.GetAngleZ();
+			const auto behind = std::atan2(-std::cos(heading), -std::sin(heading));
+			const auto preferred = behind + (2.0F * pi * static_cast<float>(a_index)) /
+			                                    static_cast<float>(std::max<std::size_t>(a_count, 1));
+			const auto eye = origin + RE::NiPoint3{ 0.0F, 0.0F, rayHeight };
+
+			for (const auto radius : { kRestoreRadius, kRestoreRadius * 0.6F }) {
+				for (std::size_t i = 0; i < directions; ++i) {
+					// 0, +1, -1, +2, -2... steps away from the preferred direction.
+					const auto step = static_cast<float>((i + 1) / 2) * (i % 2 ? 1.0F : -1.0F);
+					const auto angle = preferred + step * 2.0F * pi / static_cast<float>(directions);
+					const RE::NiPoint3 direction{ std::cos(angle), std::sin(angle), 0.0F };
+					if (CastRay(eye, eye + direction * (radius + bodyRadius))) {
+						continue;
+					}
+					const auto top = eye + direction * radius;
+					const auto bottom = top - RE::NiPoint3{ 0.0F, 0.0F, rayHeight + maxDrop };
+					if (const auto ground = CastRay(top, bottom)) {
+						return top + (bottom - top) * *ground;
+					}
+				}
+			}
+
+			// The player's own spot is known to be reachable; the small offset lets the
+			// game push overlapping actors apart.
+			constexpr float fallbackRadius = 20.0F;
+			return origin + RE::NiPoint3{ std::cos(preferred), std::sin(preferred), 0.0F } * fallbackRadius;
+		}
+
 		void Restore(FollowerState& a_state, std::size_t a_index, std::size_t a_count)
 		{
 			const auto actor = a_state.handle.get();
@@ -777,12 +865,7 @@ namespace
 			}
 
 			actor->MoveTo(player);
-			auto position = player->GetPosition();
-			const auto angle = (2.0F * std::numbers::pi_v<float> * static_cast<float>(a_index)) /
-			                   static_cast<float>(std::max<std::size_t>(a_count, 1));
-			position.x += std::cos(angle) * kRestoreRadius;
-			position.y += std::sin(angle) * kRestoreRadius;
-			actor->SetPosition(position, true);
+			actor->SetPosition(FindRestorePosition(*player, a_index, a_count), true);
 			actor->SetAlpha(a_state.alpha);
 			actor->SetCollision(a_state.collisionEnabled);
 			actor->EnableAI(a_state.aiEnabled);
@@ -799,7 +882,7 @@ namespace
 			}
 
 			if (a_notify && !_followers.empty()) {
-				RE::DebugNotification("Follower Combat Revo: todos los followers restaurados");
+				RE::DebugNotification("Combate terminado: vuelven todos los followers");
 			}
 		}
 
@@ -1070,6 +1153,7 @@ namespace
 		std::atomic_bool           _tickPending{ false };
 		int                        _calmTicks{ 0 };
 		std::vector<SerializedFollowerState> _pendingRestore;
+		RE::FormID                           _pendingPreferred{ 0 };
 	};
 
 	void InitializeLogging()
