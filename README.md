@@ -1,27 +1,26 @@
 # Follower Combat Revo
 
-Mod SKSE para Skyrim 1.6.1170. Con varios followers, deja solo uno activo durante el
-combate y oculta a los demás. Cuando el combate termina, reaparecen todos.
+SKSE mod for Skyrim 1.6.1170. When you travel with several followers, it keeps only one
+active during combat and hides the rest. They all come back when combat ends.
 
-## Uso
+## Usage
 
-Mantén pulsada la tecla de la rueda (`G` por defecto), mueve el ratón hacia un follower
-y suelta para elegirlo. El clic derecho cierra la rueda sin cambiar nada. Con mando se
-elige con el stick derecho, tras asignar un botón en `GamepadHotkey`.
+Hold the wheel key (`G` by default), move the mouse towards a follower and release to
+choose them. Right click closes the wheel without changing anything. On a gamepad, choose
+with the right stick after assigning a button to `GamepadHotkey`.
 
-La tecla, el botón del mando y el tema se cambian en
-`SKSE/Plugins/FollowerCombatRevo.ini`.
+The key, gamepad button and theme are set in `SKSE/Plugins/FollowerCombatRevo.ini`.
 
-## Requisitos
+## Requirements
 
-- Skyrim 1.6.1170 y SKSE 2.2.6 o superior
-- [Magelight UI](https://github.com/Severause/MagelightUI) 1.12.1 o superior (opcional;
-  sin él se usa una rueda Scaleform más sencilla)
+- Skyrim 1.6.1170 and SKSE 2.2.6 or later
+- [Magelight UI](https://github.com/Severause/MagelightUI) 1.12.1 or later (optional;
+  without it, a simpler Scaleform wheel is used)
 
-## Compilar
+## Building
 
-Hace falta Visual Studio 2022 con C++, CMake 3.21+, Ninja y vcpkg, con `VCPKG_ROOT`
-definido. Desde una consola "x64 Native Tools":
+You need Visual Studio 2022 with C++, CMake 3.21+, Ninja and vcpkg, with `VCPKG_ROOT` set.
+From an "x64 Native Tools" prompt:
 
 ```
 git submodule update --init
@@ -29,24 +28,23 @@ cmake --preset release
 cmake --build --preset release
 ```
 
-El resultado queda en `build/release/dist`, con la misma estructura que la carpeta
-`Data` del juego.
+The output goes to `build/release/dist`, laid out like the game's `Data` folder.
 
-## Estructura
+## Layout
 
-- `plugin/`: código del plugin
-- `config/`: INI por defecto
-- `Magelight/`: página web de la rueda
-- `extern/CommonLibSSE-NG`: dependencia (submódulo)
+- `plugin/`: plugin source
+- `config/`: default INI
+- `Magelight/`: wheel web page
+- `extern/CommonLibSSE-NG`: dependency (submodule)
 
-## Componentes de terceros
+## Third-party components
 
 - [CommonLibSSE-NG](https://github.com/CharmedBaryon/CommonLibSSE-NG): MIT
-- Cabeceras de Magelight UI: ver `plugin/webbridge/vendor/MagelightUI/LICENSE`
-- Fuente Sovngarde Light, © 2016 mjorka: SIL OFL 1.1, ver
+- Magelight UI headers: see `plugin/webbridge/vendor/MagelightUI/LICENSE`
+- Sovngarde Light font, © 2016 mjorka: SIL OFL 1.1, see
   `Magelight/FollowerCombatRevo/views/wheel/OFL.txt`
 
-## Licencia
+## License
 
-El código de este mod se publica bajo la licencia [MIT](LICENSE). Los componentes de
-terceros conservan sus propias licencias.
+This mod's code is released under the [MIT](LICENSE) license. Third-party components keep
+their own licenses.

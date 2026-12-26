@@ -25,9 +25,9 @@
     if (selected >= 0) sectors.children[selected].classList.remove('chosen');
     selected = index;
     sectors.children[index].classList.add('chosen');
-    setActiveName(index);
   }
 
+  // The center shows the current follower, not the highlighted one.
   function setActiveName(index) {
     center.textContent = names[index];
     center.removeAttribute('textLength');
@@ -91,6 +91,7 @@
     });
     const active = Number.isInteger(data.selected) && data.selected >= 0 && data.selected < names.length ? data.selected : 0;
     select(active);
+    if (data.hasCurrent === true) setActiveName(active);
   }
 
   if (window.magelight) {

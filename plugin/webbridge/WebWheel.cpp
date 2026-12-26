@@ -54,6 +54,7 @@ namespace WebWheel
 		std::string MakePayload(
 			const std::vector<std::string>& a_names,
 			std::size_t a_index,
+			bool a_hasCurrent,
 			std::string_view a_theme)
 		{
 			std::string json{ "{\"names\":[" };
@@ -63,7 +64,7 @@ namespace WebWheel
 				}
 				AppendJSONString(json, a_names[i]);
 			}
-			json += std::format("],\"selected\":{},\"theme\":", a_index);
+			json += std::format("],\"selected\":{},\"hasCurrent\":{},\"theme\":", a_index, a_hasCurrent);
 			AppendJSONString(json, a_theme);
 			json.push_back('}');
 			return json;
@@ -111,6 +112,7 @@ namespace WebWheel
 	bool Open(
 		const std::vector<std::string>& a_names,
 		std::size_t a_index,
+		bool a_hasCurrent,
 		std::string_view a_theme)
 	{
 		if (a_names.empty() || g_failed || !g_view || !g_mod.v4() ||
@@ -119,7 +121,7 @@ namespace WebWheel
 		}
 
 		const auto payload = MakePayload(
-			a_names, (std::min)(a_index, a_names.size() - 1), a_theme);
+			a_names, (std::min)(a_index, a_names.size() - 1), a_hasCurrent, a_theme);
 		g_mod.v4()->InteropCall(g_view, "wheel.open", payload.c_str());
 		g_mod.v4()->ShowView(g_view, true);
 		return true;

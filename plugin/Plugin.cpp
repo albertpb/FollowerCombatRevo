@@ -211,28 +211,17 @@ namespace
 			return;
 		}
 
-		RE::GFxValue highlight, caption, name;
+		RE::GFxValue highlight;
 		if (a_count && wheel.GetMember("highlight", &highlight) && highlight.IsDisplayObject()) {
 			RE::GFxValue::DisplayInfo info;
 			info.SetRotation(360.0 * a_selected / a_count);
 			highlight.SetDisplayInfo(info);
 		}
-		if (wheel.GetMember("caption", &caption) && caption.IsDisplayObject() &&
-		    wheel.GetMember(std::format("name{}", a_selected).c_str(), &name) && name.IsString()) {
-			caption.SetText(name.GetString());
-			caption.SetMember("_xscale", 100.0);
-			caption.SetMember("_yscale", 100.0);
-			RE::GFxValue width;
-			if (caption.GetMember("_width", &width) && width.IsNumber()) {
-				const double fit = std::min(1.0, 120.0 / std::max(1.0, width.GetNumber()));
-				caption.SetMember("_xscale", fit * 100);
-				caption.SetMember("_yscale", fit * 100);
-				caption.SetMember("_x", -width.GetNumber() * fit / 2);
-			}
-		}
 	}
 
-	void DrawWheelUI(const std::vector<std::string>& names, std::size_t a_selected)
+	// The center shows the current follower, not the highlighted one; it stays empty if
+	// there is none (a_hasCurrent is false and a_selected is only the starting sector).
+	void DrawWheelUI(const std::vector<std::string>& names, std::size_t a_selected, bool a_hasCurrent)
 	{
 		const auto a_count = names.size();
 		RemoveWheelUI();
@@ -310,7 +299,6 @@ namespace
 			}
 			segmentClip.Invoke("endFill");
 			if (i < a_count) {
-				wheel.SetMember(std::format("name{}", i).c_str(), names[i].c_str());
 				// Small cyan party markers remain above the selection layer.
 				RE::GFxValue marker;
 				if (wheel.CreateEmptyMovieClip(&marker, std::format("marker{}", i).c_str(), static_cast<int>(slots + 2 + i))) {
@@ -338,6 +326,16 @@ namespace
 			caption.SetMember("autoSize", "left");
 			caption.SetMember("textColor", 0xFFFFFF);
 			caption.SetMember("selectable", false);
+			caption.SetText(a_hasCurrent ? names[a_selected].c_str() : "");
+			caption.SetMember("_xscale", 100.0);
+			caption.SetMember("_yscale", 100.0);
+			RE::GFxValue width;
+			if (caption.GetMember("_width", &width) && width.IsNumber()) {
+				const double fit = std::min(1.0, 120.0 / std::max(1.0, width.GetNumber()));
+				caption.SetMember("_xscale", fit * 100);
+				caption.SetMember("_yscale", fit * 100);
+				caption.SetMember("_x", -width.GetNumber() * fit / 2);
+			}
 		}
 
 		SetWheelSelectionUI(a_count, a_selected);
@@ -345,7 +343,7 @@ namespace
 
 	bool webWheelOpen = false;
 
-	void QueueWheelDraw(const std::vector<RE::ActorHandle>& handles, std::size_t a_selected)
+	void QueueWheelDraw(const std::vector<RE::ActorHandle>& handles, std::size_t a_selected, bool a_hasCurrent)
 	{
 		if (auto* tasks = SKSE::GetTaskInterface()) {
 			std::vector<std::string> names;
@@ -354,9 +352,9 @@ namespace
 				const char* name = actor ? actor->GetDisplayFullName() : nullptr;
 				names.emplace_back(name && *name ? name : "Follower");
 			}
-			webWheelOpen = WebWheel::Open(names, a_selected, g_wheelTheme);
+			webWheelOpen = WebWheel::Open(names, a_selected, a_hasCurrent, g_wheelTheme);
 			if (!webWheelOpen) {
-				tasks->AddUITask([names = std::move(names), a_selected]() { DrawWheelUI(names, a_selected); });
+				tasks->AddUITask([names = std::move(names), a_selected, a_hasCurrent]() { DrawWheelUI(names, a_selected, a_hasCurrent); });
 			}
 		}
 	}
@@ -538,7 +536,7 @@ namespace
 			}
 			_pendingRestore.clear();
 			if (!recovered.empty()) {
-				RE::DebugNotification("Followers recuperados al cargar");
+				RE::DebugNotification("Hidden followers recovered after loading");
 			}
 		}
 
@@ -739,7 +737,7 @@ namespace
 				}
 			}
 
-			NotifyActive("En combate: ");
+			NotifyActive("In combat: ");
 			SKSE::log::info("Combat mode started with {} followers", _followers.size());
 			StartWatcher(generation);
 		}
@@ -882,7 +880,7 @@ namespace
 			}
 
 			if (a_notify && !_followers.empty()) {
-				RE::DebugNotification("Combate terminado: vuelven todos los followers");
+				RE::DebugNotification("Combat over: all followers are back");
 			}
 		}
 
@@ -1020,7 +1018,7 @@ namespace
 			_wheelY = 0.0F;
 			_wheelOpen = true;
 			LockControls();
-			QueueWheelDraw(_wheelHandles, _wheelIndex);
+			QueueWheelDraw(_wheelHandles, _wheelIndex, it != _wheelHandles.end());
 			if (!webWheelOpen) NotifyWheelSelection();
 		}
 
@@ -1083,7 +1081,7 @@ namespace
 			if (_combatMode && selected != _activeHandle) {
 				SwitchActiveFollower(selected);
 			} else {
-				NotifyHandle(selected, "Seleccionado: ");
+				NotifyHandle(selected, "Selected: ");
 			}
 		}
 
@@ -1107,7 +1105,7 @@ namespace
 			Restore(*newIt, 0, 1);
 			_activeHandle = a_selected;
 			newActor->EvaluatePackage(true, true);
-			NotifyActive("Activo: ");
+			NotifyActive("Active: ");
 			SKSE::log::info("Active follower changed");
 		}
 
@@ -1118,7 +1116,7 @@ namespace
 			}
 			const auto actor = _wheelHandles[_wheelIndex].get();
 			const auto name = actor && actor->GetDisplayFullName() ? actor->GetDisplayFullName() : "Follower";
-			const auto text = std::format("Rueda [{}/{}]: {}", _wheelIndex + 1, _wheelHandles.size(), name);
+			const auto text = std::format("Wheel [{}/{}]: {}", _wheelIndex + 1, _wheelHandles.size(), name);
 			RE::DebugNotification(text.c_str());
 		}
 
