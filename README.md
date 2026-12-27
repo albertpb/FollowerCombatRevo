@@ -9,7 +9,10 @@ Hold the wheel key (`G` by default), move the mouse towards a follower and relea
 choose them. Right click closes the wheel without changing anything. On a gamepad, choose
 with the right stick after assigning a button to `GamepadHotkey`.
 
-The key, gamepad button and theme are set in `SKSE/Plugins/FollowerCombatRevo.ini`.
+Set `HideWhileSneaking=1` to also hide the inactive followers while you sneak. They come
+back when you stand up, unless you are in combat.
+
+The key, gamepad button, theme and sneak option are set in `SKSE/Plugins/FollowerCombatRevo.ini`.
 
 ## Requirements
 

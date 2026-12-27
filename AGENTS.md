@@ -58,6 +58,9 @@ copy; its version is in `UPSTREAM`).
 - `Tick` checks for the end of combat every second. Do not rely on a final
   `TESCombatEvent`: it can arrive before `IsInCombat()` updates.
 
+**Sneaking.** `HideWhileSneaking` reuses combat mode, so `_combatMode` means "the inactive
+followers are hidden", not that there is a fight.
+
 **Threads.** `Controller` state has no locks and is only touched on the game thread.
 - From another thread or inside a combat event, use `SKSE::GetTaskInterface()->AddTask`.
 - Deferred combat tasks carry the value of `_generation` and do nothing if it has changed.

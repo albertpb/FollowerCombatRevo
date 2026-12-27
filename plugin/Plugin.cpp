@@ -13,6 +13,7 @@
 #include <optional>
 #include <thread>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 #include <filesystem>
 
@@ -28,6 +29,7 @@ namespace
 	constexpr float      kFollowerRange = 6000.0F;
 	constexpr auto       kWatchInterval = 1s;
 	constexpr int        kCalmTicksToFinish = 4;
+	constexpr auto       kSneakCheckInterval = 500ms;
 	// The pointer starts in the wheel's center and must leave the dead zone to select.
 	// Limiting its travel keeps direction changes quick after a long mouse movement.
 	constexpr float      kPointerDeadZone = 20.0F;
@@ -42,6 +44,7 @@ namespace
 	std::uint32_t g_wheelKey = kDefaultWheelKey;
 	std::optional<std::uint32_t> g_wheelGamepadButton;
 	std::string g_wheelTheme{ "skyrim" };
+	bool g_hideWhileSneaking{ false };
 
 	std::optional<std::uint32_t> ParseHotkey(std::wstring a_value)
 	{
@@ -134,6 +137,11 @@ namespace
 		if (g_wheelGamepadButton) {
 			SKSE::log::info("Wheel gamepad button loaded with code {}", *g_wheelGamepadButton);
 		}
+
+		REX::W32::GetPrivateProfileStringW(
+			L"Followers", L"HideWhileSneaking", L"0", value, static_cast<std::uint32_t>(std::size(value)), path.c_str());
+		g_hideWhileSneaking = std::wcstol(value, nullptr, 10) != 0;
+		SKSE::log::info("Hide followers while sneaking: {}", g_hideWhileSneaking);
 
 		REX::W32::GetPrivateProfileStringW(
 			L"Wheel", L"Theme", L"skyrim", value, static_cast<std::uint32_t>(std::size(value)), path.c_str());
@@ -581,6 +589,7 @@ namespace
 				UnlockControls();
 				return RE::BSEventNotifyControl::kContinue;
 			}
+			CheckSneaking();
 
 			for (auto* event = *a_events; event; event = event->next) {
 				const auto* button = event->AsButtonEvent();
@@ -711,10 +720,49 @@ namespace
 
 		void BeginCombat(std::uint64_t a_generation)
 		{
-			if (_combatMode || a_generation != _generation) {
+			if (a_generation != _generation) {
 				return;
 			}
+			if (_combatMode) {
+				// Already hidden, maybe only by sneaking: now combat keeps them hidden.
+				_calmTicks = 0;
+				return;
+			}
+			HideInactive("In combat: ", 0);
+		}
 
+		[[nodiscard]] static bool IsHidingBySneaking()
+		{
+			const auto* player = RE::PlayerCharacter::GetSingleton();
+			return g_hideWhileSneaking && player && player->IsSneaking();
+		}
+
+		// There is no sneak event, so this runs on player input, which is what toggles it.
+		void CheckSneaking()
+		{
+			// Followers pending recovery after a load must get their state back first.
+			if (_combatMode || !_pendingRestore.empty() || !IsHidingBySneaking()) {
+				return;
+			}
+			const auto now = std::chrono::steady_clock::now();
+			if (now < _nextSneakCheck) {
+				return;
+			}
+			_nextSneakCheck = now + kSneakCheckInterval;
+			if (auto* tasks = SKSE::GetTaskInterface()) {
+				tasks->AddTask([generation = _generation.load()]() {
+					auto& self = GetSingleton();
+					if (!self._combatMode && generation == self._generation && IsHidingBySneaking()) {
+						// Without combat there is no calm period: standing up brings them back.
+						self.HideInactive("Sneaking: ", kCalmTicksToFinish);
+					}
+				});
+			}
+		}
+
+		// Starts combat mode, which sneaking also uses.
+		void HideInactive(std::string_view a_prefix, int a_calmTicks)
+		{
 			const auto handles = FindFollowers();
 			if (handles.size() < 2) {
 				return;
@@ -728,7 +776,8 @@ namespace
 
 			_activeHandle = SelectInitialFollower(handles);
 			_combatMode = true;
-			_calmTicks = 0;
+			_calmTicks = a_calmTicks;
+			_reported.clear();
 			const auto generation = ++_generation;
 
 			for (auto& state : _followers) {
@@ -737,8 +786,13 @@ namespace
 				}
 			}
 
-			NotifyActive("In combat: ");
-			SKSE::log::info("Combat mode started with {} followers", _followers.size());
+			NotifyActive(a_prefix);
+			SKSE::log::info("Combat mode started with {} followers ({})", _followers.size(), a_calmTicks ? "sneaking" : "combat");
+			for (const auto& state : _followers) {
+				if (const auto actor = state.handle.get()) {
+					SKSE::log::info("  {}: {}", state.suspended ? "hidden" : "active", Describe(*actor));
+				}
+			}
 			StartWatcher(generation);
 		}
 
@@ -786,15 +840,87 @@ namespace
 			} else {
 				actor->StopCombat();
 			}
-			actor->EnableAI(false);
-			actor->SetCollision(false);
-			actor->SetAlpha(0.0F);
 			actor->MoveTo(player);
-
-			auto hiddenPosition = player->GetPosition();
-			hiddenPosition.z -= kHiddenDepth;
-			actor->SetPosition(hiddenPosition, true);
+			Hide(*actor, *player);
 			a_state.suspended = true;
+		}
+
+		static void Hide(RE::Actor& a_actor, const RE::PlayerCharacter& a_player)
+		{
+			a_actor.EnableAI(false);
+			a_actor.SetCollision(false);
+			a_actor.SetAlpha(0.0F);
+
+			auto hiddenPosition = a_player.GetPosition();
+			hiddenPosition.z -= kHiddenDepth;
+			a_actor.SetPosition(hiddenPosition, true);
+		}
+
+		// The game or another mod can bring a hidden follower back: a door, a follower
+		// framework's catch-up teleport, a script... The saved original state is kept.
+		void HideReturnedFollowers()
+		{
+			const auto* player = RE::PlayerCharacter::GetSingleton();
+			if (!player) {
+				return;
+			}
+			for (const auto& state : _followers) {
+				const auto actor = state.handle.get();
+				if (!state.suspended || !actor || !actor->Is3DLoaded()) {
+					continue;
+				}
+				constexpr float nearby = kHiddenDepth / 2;
+				const auto distance = player->GetPosition().GetDistance(actor->GetPosition());
+				const auto alpha = actor->GetAlpha();
+				const bool ai = actor->IsAIEnabled();
+				if (distance >= nearby && alpha <= 0.0F && !ai) {
+					continue;
+				}
+				if (_reported.insert(actor->GetFormID()).second) {
+					SKSE::log::warn("Hidden follower came back, hiding again: {} (distance {:.0f}, alpha {:.2f}, AI {})",
+						Describe(*actor), distance, alpha, ai);
+				}
+				if (ai && actor->IsInCombat()) {
+					actor->StopCombat();
+				}
+				Hide(*actor, *player);
+			}
+		}
+
+		[[nodiscard]] static std::string Describe(const RE::Actor& a_actor)
+		{
+			const auto* name = const_cast<RE::Actor&>(a_actor).GetDisplayFullName();
+			return std::format("{} [{:08X}]", name ? name : "", a_actor.GetFormID());
+		}
+
+		// Logs, once per combat, nearby allies that are left alone, to diagnose followers
+		// that stay visible.
+		void ReportUnmanagedAllies()
+		{
+			auto* player = RE::PlayerCharacter::GetSingleton();
+			auto* lists = RE::ProcessLists::GetSingleton();
+			if (!player || !lists) {
+				return;
+			}
+			lists->ForAllActors([this, player](RE::Actor* a_actor) {
+				if (!a_actor || a_actor == player || a_actor->IsDead() || !a_actor->Is3DLoaded() ||
+				    std::ranges::find(_followers, a_actor->GetHandle(), &FollowerState::handle) != _followers.end()) {
+					return RE::BSContainer::ForEachResult::kContinue;
+				}
+				const auto distance = player->GetPosition().GetDistance(a_actor->GetPosition());
+				const bool follower = IsFollower(a_actor);
+				if (distance > kFollowerRange ||
+				    (!follower && (!a_actor->IsInCombat() || a_actor->IsHostileToActor(player)))) {
+					return RE::BSContainer::ForEachResult::kContinue;
+				}
+				if (_reported.insert(a_actor->GetFormID()).second) {
+					SKSE::log::info("Nearby ally not managed: {} (distance {:.0f}, follower {}, waiting {}, mount {}, summoned {}, commanded {})",
+						Describe(*a_actor), distance, follower,
+						a_actor->AsActorValueOwner()->GetActorValue(RE::ActorValue::kWaitingForPlayer),
+						a_actor->IsAMount(), a_actor->IsSummoned(), a_actor->IsCommandedActor());
+				}
+				return RE::BSContainer::ForEachResult::kContinue;
+			});
 		}
 
 		// Returns how far along the segment the first obstacle is, from 0 to 1.
@@ -880,7 +1006,7 @@ namespace
 			}
 
 			if (a_notify && !_followers.empty()) {
-				RE::DebugNotification("Combat over: all followers are back");
+				RE::DebugNotification("All followers are back");
 			}
 		}
 
@@ -936,9 +1062,11 @@ namespace
 			if (!_activeHandle) {
 				PromoteFollower();
 			}
+			HideReturnedFollowers();
+			ReportUnmanagedAllies();
 
-			_calmTicks = AnyoneStillInCombat() ? 0 : _calmTicks + 1;
-			if (_calmTicks >= kCalmTicksToFinish) {
+			_calmTicks = AnyoneStillInCombat() ? 0 : std::min(_calmTicks + 1, kCalmTicksToFinish);
+			if (_calmTicks >= kCalmTicksToFinish && !IsHidingBySneaking()) {
 				FinishCombat();
 			}
 		}
@@ -1138,6 +1266,7 @@ namespace
 		std::vector<FollowerState> _followers;
 		RE::ActorHandle            _activeHandle;
 		RE::ActorHandle            _preferredHandle;
+		std::unordered_set<RE::FormID> _reported;
 		bool                       _combatMode{ false };
 
 		std::vector<RE::ActorHandle> _wheelHandles;
@@ -1150,6 +1279,7 @@ namespace
 		std::atomic<std::uint64_t> _generation{ 0 };
 		std::atomic_bool           _tickPending{ false };
 		int                        _calmTicks{ 0 };
+		std::chrono::steady_clock::time_point _nextSneakCheck{};
 		std::vector<SerializedFollowerState> _pendingRestore;
 		RE::FormID                           _pendingPreferred{ 0 };
 	};
